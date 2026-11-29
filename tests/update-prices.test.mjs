@@ -14,6 +14,12 @@ import {
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const snap = (date, { xau = 3500, xag = 40, cad = 1.4, inr = 92 } = {}) => ({ date, usd: { xau: 1 / xau, xag: 1 / xag, cad, inr } });
 const row = (d, o = {}) => ({ d, xau: 3500, xag: 40, cad: 1.4, inr: 92, ...o });
+/** The date a mirror URL asks for: jsDelivr/npm use the exact version 2026.11.5, Pages uses 2026-11-05. */
+const dateOf = (url) => {
+  const v = url.match(/currency-api[@-](\d{4})\.(\d{1,2})\.(\d{1,2})/);
+  if (v) return `${v[1]}-${v[2].padStart(2, '0')}-${v[3].padStart(2, '0')}`;
+  return url.match(/\/\/(\d{4}-\d{2}-\d{2})\./)?.[1];
+};
 
 describe('date helpers', () => {
   test('npmVersion strips leading zeros', () => {
@@ -89,13 +95,19 @@ describe('validateMoves', () => {
 
 describe('planDates', () => {
   const today = '2026-11-25';
-  test('backfill N → N past days + latest', () => {
+  test('backfill N → N past days + today', () => {
     const d = planDates({ today, backfill: 3 });
-    assert.deepEqual(d, ['2026-11-22', '2026-11-23', '2026-11-24', 'latest']);
+    assert.deepEqual(d, ['2026-11-22', '2026-11-23', '2026-11-24', '2026-11-25']);
   });
-  test('up-to-date history → only latest', () => assert.deepEqual(planDates({ today, series: [row('2026-11-25')] }), ['latest']));
+  test("today's prices already stored → nothing to fetch", () => assert.deepEqual(planDates({ today, series: [row('2026-11-25')] }), []));
+  test('history ends yesterday → asks for today explicitly (the 28 Nov incident)', () => {
+    assert.deepEqual(planDates({ today: '2026-11-28', series: [row('2026-11-27')] }), ['2026-11-28']);
+  });
+  test('never plans a moving alias', () => {
+    for (const p of [planDates({ today }), planDates({ today, backfill: 5 }), planDates({ today, series: [row('2026-11-20')] })]) assert.ok(!p.includes('latest'));
+  });
   test('fills the gap since the last stored day', () => {
-    assert.deepEqual(planDates({ today, series: [row('2026-11-21')] }), ['2026-11-22', '2026-11-23', '2026-11-24', 'latest']);
+    assert.deepEqual(planDates({ today, series: [row('2026-11-21')] }), ['2026-11-22', '2026-11-23', '2026-11-24', '2026-11-25']);
   });
   test('gap fill is capped', () => {
     const d = planDates({ today, series: [row('2020-01-01')], maxGap: 5 });
@@ -139,13 +151,13 @@ describe('main() end-to-end with a mocked network', () => {
     await writeFile(file, serialize([row('2026-11-22')]));
     globalThis.fetch = async (url) => {
       calls.push(url);
-      const tag = url.match(/currency-api@([\w-]+)/)?.[1];
-      return json(snap(tag === 'latest' ? '2026-11-25' : tag, { xau: 3520 }));
+      return json(snap(dateOf(url), { xau: 3520 }));
     };
     assert.equal(await main([], { dataFile: file, now }), 0);
     const j = JSON.parse(await readFile(file, 'utf8'));
     assert.deepEqual(j.series.map((r) => r.d), ['2026-11-22', '2026-11-23', '2026-11-24', '2026-11-25']);
     assert.ok(calls.every((u) => u.startsWith('https://cdn.jsdelivr.net/')), 'primary mirror used when healthy');
+    assert.ok(calls.every((u) => !u.includes('@latest') && /@\d{4}\.\d{1,2}\.\d{1,2}\//.test(u)), 'exact immutable versions only');
   });
 
   test('falls back to the second mirror when the CDN fails or returns garbage', async () => {
@@ -161,15 +173,15 @@ describe('main() end-to-end with a mocked network', () => {
   });
 
   test('total outage → exit 2 and the file is left byte-for-byte untouched', async () => {
-    const before = serialize([row('2026-11-24')], new Date('2026-11-24T02:17:00Z'));
-    await writeFile(file, before);
+    const before = serialize([row('2026-11-23')], new Date('2026-11-23T10:48:00Z'));
+    await writeFile(file, before); // 24 Nov is overdue, so failing to get it is a real outage
     globalThis.fetch = async () => fail();
     assert.equal(await main([], { dataFile: file, now }), 2);
     assert.equal(await readFile(file, 'utf8'), before);
   });
 
   test('network exceptions (DNS/timeout) are survivable', async () => {
-    await writeFile(file, serialize([row('2026-11-24')]));
+    await writeFile(file, serialize([row('2026-11-23')]));
     globalThis.fetch = async () => { throw new TypeError('fetch failed'); };
     assert.equal(await main([], { dataFile: file, now }), 2);
   });
@@ -182,7 +194,7 @@ describe('main() end-to-end with a mocked network', () => {
   });
 
   test('missing history file starts fresh', async () => {
-    globalThis.fetch = async (url) => json(snap(url.match(/currency-api@([\w-]+)/)[1].replace('latest', '2026-11-25')));
+    globalThis.fetch = async (url) => json(snap(dateOf(url)));
     assert.equal(await main([], { dataFile: file, now }), 0);
     assert.equal(JSON.parse(await readFile(file, 'utf8')).series.length, 46);
   });
@@ -190,9 +202,9 @@ describe('main() end-to-end with a mocked network', () => {
   test('bad feed values are skipped, good days still stored', async () => {
     await writeFile(file, serialize([row('2026-11-23')]));
     globalThis.fetch = async (url) => {
-      const tag = url.match(/currency-api@([\w-]+)/)?.[1];
-      if (tag === '2026-11-24') return json(snap('2026-11-24', { xau: 1 })); // out of bounds
-      return json(snap(tag === 'latest' ? '2026-11-25' : tag));
+      const d = dateOf(url);
+      if (d === '2026-11-24') return json(snap('2026-11-24', { xau: 1 })); // out of bounds
+      return json(snap(d));
     };
     assert.equal(await main([], { dataFile: file, now }), 0);
     assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).series.map((r) => r.d), ['2026-11-23', '2026-11-25']);
@@ -204,6 +216,43 @@ describe('main() end-to-end with a mocked network', () => {
     globalThis.fetch = async () => json(snap('2026-11-25'));
     assert.equal(await main([], { dataFile: file, now }), 0);
     assert.equal(await readFile(file, 'utf8'), before);
+  });
+
+  test('REGRESSION 28 Nov: a stale CDN answer (wrong date) is rejected and the next mirror is used', async () => {
+    await writeFile(file, serialize([row('2026-11-26'), row('2026-11-27')]));
+    globalThis.fetch = async (url) => {
+      calls.push(url);
+      if (url.includes('jsdelivr')) return json(snap('2026-11-27', { xau: 3655 })); // cached yesterday
+      return json(snap(dateOf(url), { xau: 3700 }));
+    };
+    assert.equal(await main([], { dataFile: file, now: new Date('2026-11-28T22:38:00Z') }), 0);
+    const j = JSON.parse(await readFile(file, 'utf8'));
+    assert.equal(j.meta.latest, '2026-11-28');
+    assert.equal(j.series.at(-1).xau, 3700);
+    assert.ok(calls.some((u) => u.includes('2026-11-28.currency-api.pages.dev')));
+  });
+
+  test('stale data on every mirror → day skipped, nothing written', async () => {
+    const before = serialize([row('2026-11-27')], new Date('2026-11-27T10:48:00Z'));
+    await writeFile(file, before);
+    globalThis.fetch = async () => json(snap('2026-11-27'));
+    assert.equal(await main([], { dataFile: file, now: new Date('2026-11-28T12:00:00Z') }), 0); // only today was due
+    assert.equal(await readFile(file, 'utf8'), before);
+  });
+
+  test("up to date and today isn't published yet → exit 0 (no false alarm), file untouched", async () => {
+    const before = serialize([row('2026-11-27')], new Date('2026-11-27T10:48:00Z'));
+    await writeFile(file, before);
+    globalThis.fetch = async () => fail(404);
+    assert.equal(await main([], { dataFile: file, now: new Date('2026-11-28T04:00:00Z') }), 0);
+    assert.equal(await readFile(file, 'utf8'), before);
+  });
+
+  test("catches up a missed day even while today's isn't out yet", async () => {
+    await writeFile(file, serialize([row('2026-11-26')]));
+    globalThis.fetch = async (url) => (dateOf(url) === '2026-11-28' ? fail(404) : json(snap(dateOf(url))));
+    assert.equal(await main([], { dataFile: file, now: new Date('2026-11-28T04:00:00Z') }), 0);
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).meta.latest, '2026-11-27');
   });
 
   test('re-running on the same day is idempotent', async () => {

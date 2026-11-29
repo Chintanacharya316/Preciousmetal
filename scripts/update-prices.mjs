@@ -76,16 +76,17 @@ export function extractFromTgz(tgz, wanted) {
   throw new Error(`${wanted} not found in tarball`);
 }
 
-/** Fetch the USD snapshot for a date ('latest' allowed) from the first mirror that answers. */
+/**
+ * Fetch the USD snapshot for one calendar date (YYYY-MM-DD).
+ * Always asks for an exact, immutable version — never a moving alias such as "latest", which CDNs
+ * cache for hours or days — and rejects any payload whose date isn't the one requested.
+ */
 export async function fetchSnapshot(date) {
-  const tag = date === 'latest' ? 'latest' : date;
+  const ver = npmVersion(date); // 2026-11-28 -> 2026.11.28
   const mirrors = [
-    () => fetchWithTimeout(`https://cdn.jsdelivr.net/npm/${PKG}@${tag}/v1/currencies/usd.min.json`),
-    () => fetchWithTimeout(`https://${tag}.currency-api.pages.dev/v1/currencies/usd.min.json`),
+    () => fetchWithTimeout(`https://cdn.jsdelivr.net/npm/${PKG}@${ver}/v1/currencies/usd.min.json`),
+    () => fetchWithTimeout(`https://${date}.currency-api.pages.dev/v1/currencies/usd.min.json`),
     async () => {
-      const ver = date === 'latest'
-        ? (await fetchWithTimeout(`https://registry.npmjs.org/${PKG.replace('/', '%2f')}`))['dist-tags'].latest
-        : npmVersion(date);
       const tgz = await fetchWithTimeout(`https://registry.npmjs.org/${PKG}/-/currency-api-${ver}.tgz`, { as: 'buffer', timeout: 90000 });
       return JSON.parse(extractFromTgz(tgz, 'package/v1/currencies/usd.min.json'));
     },
@@ -94,8 +95,9 @@ export async function fetchSnapshot(date) {
   for (const m of mirrors) {
     try {
       const j = await m();
-      if (j?.usd && j?.date) return j;
-      errors.push('malformed payload');
+      if (!j?.usd || !j?.date) { errors.push('malformed payload'); continue; }
+      if (j.date !== date) { errors.push(`wrong date (got ${j.date})`); continue; }
+      return j;
     } catch (e) { errors.push(e.message); }
   }
   throw new Error(`all mirrors failed for ${date}: ${errors.join(' | ')}`);
@@ -155,19 +157,19 @@ export function validateMoves(series, limit = MAX_DAILY_MOVE, onDrop = () => {})
 }
 
 /** Which dates to fetch for a run. */
+/** Which dates to fetch: every day after the last stored one, up to and including today (UTC). */
 export function planDates({ series = [], today, backfill, date, maxGap = MAX_GAP_FILL }) {
+  const out = [];
   if (backfill) {
-    const out = [];
-    for (let i = backfill; i >= 1; i--) out.push(addDays(today, -i));
-    return [...out, 'latest'];
+    for (let i = backfill; i >= 0; i--) out.push(addDays(today, -i));
+    return out;
   }
   if (date) return [date];
-  const out = [];
   const last = series.at(-1)?.d;
   const floor = addDays(today, -maxGap);
   const from = last && addDays(last, 1) > floor ? addDays(last, 1) : floor;
-  for (let d = from; d < today; d = addDays(d, 1)) out.push(d);
-  return [...out, 'latest'];
+  for (let d = from; d <= today; d = addDays(d, 1)) out.push(d);
+  return out;
 }
 
 export function mergeSeries(existing, rows, onDrop) {
@@ -197,13 +199,19 @@ export async function main(argv = process.argv.slice(2), { dataFile = DATA_FILE,
   const db = await load(dataFile);
   const dates = planDates({ series: db.series, today: iso(now), backfill: argVal('--backfill') && parseInt(argVal('--backfill'), 10), date: argVal('--date') });
 
-  log(`fetching ${dates.length} snapshot(s)…`);
+  if (!dates.length) { log(`already up to date (latest ${db.series.at(-1).d}) — nothing to fetch`); return 0; }
+  log(`fetching ${dates.length} snapshot(s): ${dates[0]}${dates.length > 1 ? ' … ' + dates.at(-1) : ''}`);
   const rows = [];
   let failed = 0;
   const results = await pool(dates, CONCURRENCY, async (d) => toRow(await fetchSnapshot(d)));
   results.forEach((r, i) => { if (r?.error) { failed++; log(`skip ${dates[i]}: ${r.error}`); } else rows.push(r); });
 
   if (!rows.length) {
+    // Only today was due and it isn't published yet (normal before ~06:00–09:30 UTC): not a failure.
+    if (!dates.some((d) => d < iso(now))) {
+      log(`today's prices (${iso(now)}) aren't published yet — nothing to do`);
+      return 0;
+    }
     console.error('[aurum] every snapshot failed — leaving data file untouched');
     return 2;
   }
