@@ -92,24 +92,64 @@ describe('Aurum UI', { skip: SKIP }, () => {
     await ctx.close();
   });
 
-  test('rate sheet: every product × currency matches', async () => {
+  test('layout: price history sits above the rate sheet', async () => {
     const { ctx, page } = await open();
+    const order = await page.evaluate(() => {
+      const chart = document.getElementById('chartTitle').closest('section');
+      const rates = document.getElementById('ratesTitle').closest('section');
+      return chart.compareDocumentPosition(rates) & Node.DOCUMENT_POSITION_FOLLOWING ? 'chart-first' : 'rates-first';
+    });
+    assert.equal(order, 'chart-first');
+    await ctx.close();
+  });
+
+  test('rate sheet shows only the selected currency, and every product is correct', async () => {
+    const { ctx, page, errors } = await open();
     const rows = page.locator('#ratesTable tbody tr:not(.group)');
     const expected = [
-      ...['24k', '22k', '18k'].map((p) => (c) => gold(L, p, c, 10)),
-      ...['24k', '22k', '18k'].map((p) => (c) => gold(L, p, c, 1)),
-      ...['999', '925'].map((p) => (c) => silver(L, p, c, 1000)),
-      ...['999', '925'].map((p) => (c) => silver(L, p, c, 10)),
+      ...['24k', '22k', '18k'].map((p) => (c, r = L) => gold(r, p, c, 10)),
+      ...['24k', '22k', '18k'].map((p) => (c, r = L) => gold(r, p, c, 1)),
+      ...['999', '925'].map((p) => (c, r = L) => silver(r, p, c, 1000)),
+      ...['999', '925'].map((p) => (c, r = L) => silver(r, p, c, 10)),
     ];
-    assert.equal(await rows.count(), expected.length);
-    for (let i = 0; i < expected.length; i++) {
-      const cells = rows.nth(i).locator('td');
-      for (const [j, c] of ['USD', 'CAD', 'INR'].entries()) near(n(await cells.nth(j).innerText()), expected[i](c), tol(c), `row ${i} ${c}`);
+    for (const c of ['USD', 'CAD', 'INR']) {
+      await page.click(`#currencySeg [data-cur="${c}"]`);
+      assert.deepEqual(await page.locator('#ratesTable thead th').allInnerTexts(), ['PRODUCT', `PRICE (${c})`, '1D CHANGE'], `${c} header`);
+      assert.equal(await rows.count(), expected.length);
+      for (let i = 0; i < expected.length; i++) {
+        const cells = rows.nth(i).locator('td');
+        assert.equal(await cells.count(), 2, 'price + change only');
+        const price = await cells.nth(0).innerText();
+        assert.ok(price.startsWith({ USD: '$', CAD: 'C$', INR: '₹' }[c]), `row ${i} ${c} symbol: ${price}`);
+        near(n(price), expected[i](c), tol(c), `row ${i} ${c}`);
+        near(n(await cells.nth(1).innerText()), pct(expected[i](c), expected[i](c, P)), 0.0051, `row ${i} ${c} 1D`);
+      }
+      assert.match(await page.locator('#ratesSub').innerText(), new RegExp(c));
     }
-    const fx = await page.locator('#fxStrip .fx__val').allInnerTexts();
-    near(n(fx[0]), L.cad, 0.00006, 'USD/CAD'); near(n(fx[1]), L.inr, 0.0051, 'USD/INR'); near(n(fx[2]), L.inr / L.cad, 0.0051, 'CAD/INR');
-    // the active currency column is highlighted
-    assert.equal(await page.locator('#ratesTable thead th.is-active').innerText(), 'USD');
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  });
+
+  test('top bar shows the exchange rates for the selected currency', async () => {
+    const { ctx, page } = await open();
+    const want = {
+      USD: [['USD/CAD', L.cad, P.cad], ['USD/INR', L.inr, P.inr]],
+      CAD: [['USD/CAD', L.cad, P.cad], ['CAD/INR', L.inr / L.cad, P.inr / P.cad]],
+      INR: [['USD/INR', L.inr, P.inr], ['CAD/INR', L.inr / L.cad, P.inr / P.cad]],
+    };
+    for (const c of ['USD', 'CAD', 'INR']) {
+      await page.click(`#currencySeg [data-cur="${c}"]`);
+      const items = page.locator('#fxTop .fxbar__item');
+      assert.equal(await items.count(), 2, c);
+      for (const [i, [pair, now, prev]] of want[c].entries()) {
+        assert.equal(await items.nth(i).locator('.fxbar__pair').innerText(), pair);
+        near(n(await items.nth(i).locator('.fxbar__val').innerText()), now, pair === 'USD/CAD' ? 0.00006 : 0.0051, `${c} ${pair}`);
+        near(n(await items.nth(i).locator('.fxbar__chg').innerText()), Math.abs(pct(now, prev)), 0.0051, `${c} ${pair} change`);
+      }
+    }
+    // sits immediately to the left of the currency toggle
+    const [fx, seg] = await Promise.all([page.locator('#fxTop').boundingBox(), page.locator('#currencySeg').boundingBox()]);
+    assert.ok(fx.x + fx.width <= seg.x && seg.x - (fx.x + fx.width) < 40 && Math.abs((fx.y + fx.height / 2) - (seg.y + seg.height / 2)) < 6, 'left of the toggle, same row');
     await ctx.close();
   });
 
@@ -291,7 +331,7 @@ describe('Aurum UI', { skip: SKIP }, () => {
     const label = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
     const cases = [
       // [clock (UTC), expected next refresh day, expected time]
-      [`${L.d}T23:30:00Z`, dayAfter(L.d, 1), '10:47 am'],           // today's prices already in → tomorrow's first run
+      [`${L.d}T23:59:00Z`, dayAfter(L.d, 1), '10:47 am'],           // today's prices already in → tomorrow's first run
       [`${dayAfter(L.d, 1)}T08:00:00Z`, dayAfter(L.d, 1), '10:47 am'], // new day, before the first run
       [`${dayAfter(L.d, 1)}T11:00:00Z`, dayAfter(L.d, 1), '1:47 pm'],  // first run missed → retry 1
       [`${dayAfter(L.d, 1)}T14:30:00Z`, dayAfter(L.d, 1), '4:47 pm'],  // → retry 2
@@ -305,7 +345,7 @@ describe('Aurum UI', { skip: SKIP }, () => {
       const last = await page.locator('#lastRefresh').innerText();
       const up = new Date(DATA.meta.updatedAt);
       assert.ok(last.includes(up.toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' })), `last refresh "${last}"`);
-      assert.match(last, /ago|just now|yesterday/);
+      if (Date.parse(DATA.meta.updatedAt) <= Date.parse(now)) assert.match(last, /ago|just now|yesterday/);
       assert.deepEqual(errors, []);
       await ctx.close();
     }

@@ -58,7 +58,7 @@ async function open(browser, opts = {}) {
       check(`layout ${w}px ${scheme}: no horizontal scroll`, r.sw <= r.vw, `scrollWidth ${r.sw} vs ${r.vw}`);
       check(`layout ${w}px ${scheme}: no element escapes viewport`, r.bad.length === 0, r.bad.join(', '));
       // Text must not overflow its box inside cards (clipped numbers)
-      const clipped = await page.evaluate(() => [...document.querySelectorAll('.stat__value, .kv dd, .price-big, .portfolio__value, .fx__val, .holding__value b')]
+      const clipped = await page.evaluate(() => [...document.querySelectorAll('.stat__value, .kv dd, .price-big, .portfolio__value, .fxbar__val, .holding__value b')]
         .filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className + ':' + e.textContent));
       check(`layout ${w}px ${scheme}: no clipped figures`, clipped.length === 0, clipped.join(' | '));
       check(`layout ${w}px ${scheme}: no errors`, errors.length === 0, errors.join(' | '));
@@ -127,7 +127,7 @@ async function open(browser, opts = {}) {
     for (const c of ['CAD', 'INR', 'USD', 'CAD', 'INR', 'CAD']) await page.click(`#currencySeg [data-cur="${c}"]`);
     await page.waitForTimeout(1000);
     const final = await page.locator('#cardGold [data-price]').innerText();
-    const ref = await page.locator('#ratesTable tbody tr:not(.group) td').nth(1).innerText(); // gold 24K /10g CAD
+    const ref = await page.locator('#ratesTable tbody tr:not(.group) td').nth(0).innerText(); // gold 24K /10g in the selected currency (CAD)
     check('motion: rapid currency switching settles on the right value', final === ref, `${final} vs ${ref}`);
     await ctx.close();
   }

@@ -283,20 +283,20 @@
   // ------------------------------------------------------------------
   function renderRates() {
     const t = $('#ratesTable');
+    const cur = state.cur;
     const head = h('thead', {}, h('tr', {},
       h('th', { scope: 'col', text: 'Product' }),
-      CURS.map((c) => h('th', { scope: 'col', class: c === state.cur ? 'is-active' : null, text: c })),
-      h('th', { scope: 'col', text: `1D (${state.cur})` })));
+      h('th', { scope: 'col', class: 'is-active', text: `Price (${cur})` }),
+      h('th', { scope: 'col', text: '1D change' })));
     const rows = [];
-    const group = (label) => rows.push(h('tr', { class: 'group' }, h('td', { colspan: CURS.length + 2, text: label })));
+    const group = (label) => rows.push(h('tr', { class: 'group' }, h('td', { colspan: 3, text: label })));
     const item = (metal, pid, unitG, unitLabel) => {
       const P = purityOf(metal, pid);
-      const val = (row, c) => perGram(row, metal, c, P.fine) * unitG;
-      const ch = pct(val(LAST, state.cur), val(PREV, state.cur));
+      const val = (row) => perGram(row, metal, cur, P.fine) * unitG;
       rows.push(h('tr', {},
         h('th', { scope: 'row' }, h('span', { class: 'row-label' }, h('span', { class: `swatch swatch--${metal}`, 'aria-hidden': 'true' }), `${METAL[metal].name} ${P.label}`, h('small', { text: `${P.spec} · ${unitLabel}` }))),
-        CURS.map((c) => h('td', { class: c === state.cur ? 'is-active' : null, text: money(val(LAST, c), c) })),
-        h('td', {}, deltaChip(ch))));
+        h('td', { class: 'is-active', text: money(val(LAST), cur) }),
+        h('td', {}, deltaChip(pct(val(LAST), val(PREV))))));
     };
     group('Gold · per 10 grams');
     PURITY.gold.forEach((p) => item('gold', p.id, 10, '10 g'));
@@ -306,16 +306,31 @@
     PURITY.silver.forEach((p) => item('silver', p.id, 1000, '1 kg'));
     group('Silver · per 10 grams');
     PURITY.silver.forEach((p) => item('silver', p.id, 10, '10 g'));
-    t.replaceChildren(h('caption', { class: 'sr-only', style: 'position:absolute;left:-9999px', text: `Gold and silver rates on ${fmtDate(LAST.d)}` }), head, h('tbody', {}, rows));
+    t.replaceChildren(h('caption', { class: 'sr-only', style: 'position:absolute;left:-9999px', text: `Gold and silver rates in ${CUR[cur].name} on ${fmtDate(LAST.d)}` }), head, h('tbody', {}, rows));
     // Row headers styled like cells
     t.querySelectorAll('tbody th').forEach((th) => { th.style.textAlign = 'left'; th.style.fontWeight = '500'; th.style.padding = ''; });
-
-    $('#fxStrip').replaceChildren(
-      fxItem('USD / CAD', num(LAST.cad, 4)),
-      fxItem('USD / INR', num(LAST.inr, 2)),
-      fxItem('CAD / INR', num(LAST.inr / LAST.cad, 2)));
+    $('#ratesSub').textContent = `Every purity and unit in ${CUR[cur].name}s (${cur}).`;
   }
-  const fxItem = (pair, v) => h('div', { class: 'fx__item' }, h('span', { class: 'fx__pair', text: pair }), h('span', { class: 'fx__val', text: v }));
+
+  // ------------------------------------------------------------------
+  // Exchange rates in the top bar: the two market pairs that involve the selected currency
+  // ------------------------------------------------------------------
+  const PAIRS = {
+    'USD/CAD': (r) => r.cad,
+    'USD/INR': (r) => r.inr,
+    'CAD/INR': (r) => r.inr / r.cad,
+  };
+  function renderFxTop() {
+    const pairs = Object.keys(PAIRS).filter((p) => p.includes(state.cur));
+    $('#fxTop').title = `Reference rates for ${fmtDate(LAST.d)}; change vs ${fmtDate(PREV.d)}`;
+    $('#fxTop').replaceChildren(...pairs.map((p) => {
+      const now = PAIRS[p](LAST), chg = pct(now, PAIRS[p](PREV)), d = dir(chg);
+      return h('div', { class: 'fxbar__item', 'aria-label': `${p.replace('/', ' to ')} ${num(now, 4)}, ${d === 'flat' ? 'unchanged' : (d === 'up' ? 'up ' : 'down ') + num(Math.abs(chg), 2) + ' percent'} today` },
+        h('span', { class: 'fxbar__pair', text: p }),
+        h('span', { class: 'fxbar__val', text: num(now, p === 'USD/CAD' ? 4 : 2) }),
+        h('span', { class: `fxbar__chg fxbar__chg--${d}`, 'aria-hidden': 'true', text: `${d === 'up' ? '▲' : d === 'down' ? '▼' : '•'} ${num(Math.abs(chg), 2)}%` }));
+    }));
+  }
 
   // ------------------------------------------------------------------
   // Chart section
@@ -695,6 +710,7 @@
     renderMetalCard('gold');
     renderMetalCard('silver');
     renderRates();
+    renderFxTop();
     renderChartSection(false);
     renderInsights();
     // Holding rows stay mounted (keeps focus); just refresh their numbers.
@@ -774,6 +790,7 @@
       renderMetalCard('gold');
       renderMetalCard('silver');
       renderRates();
+      renderFxTop();
       renderChartSection(true);
       renderInsights();
       renderHoldings();

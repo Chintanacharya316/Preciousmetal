@@ -149,6 +149,30 @@ svg { display: block; }
   border-bottom: 1px solid var(--line);
 }
 .topbar__inner { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 68px; }
+
+/* Exchange rates, just left of the currency toggle */
+.fxbar { margin-left: auto; display: flex; align-items: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fxbar:empty { display: none; }
+.fxbar__item { display: flex; align-items: baseline; gap: 7px; padding: 4px 14px; }
+.fxbar__item + .fxbar__item { border-left: 1px solid var(--line-strong); }
+.fxbar__pair { font-size: 10.5px; letter-spacing: .14em; color: var(--ink-3); font-weight: 600; }
+.fxbar__val { font-size: 14px; font-weight: 600; color: var(--ink); }
+.fxbar__chg { font-size: 11px; font-weight: 600; color: var(--ink-3); }
+.fxbar__chg--up { color: var(--up); }
+.fxbar__chg--down { color: var(--down); }
+@media (max-width: 1040px) and (min-width: 720px) { .fxbar__chg { display: none; } .brand__tag { display: none; } }
+@media (max-width: 719px) {
+  .topbar__inner { flex-wrap: wrap; height: auto; padding-top: 12px; row-gap: 10px; }
+  .fxbar {
+    order: 3; flex-basis: 100%; min-width: 0; margin: 0; padding: 7px 0;
+    justify-content: center; border-top: 1px solid var(--line);
+  }
+  .fxbar__item { padding: 0 12px; min-width: 0; }
+}
+@media (max-width: 440px) {
+  .fxbar__chg { display: none; } /* still announced via each item's aria-label */
+  .fxbar__item { gap: 6px; padding: 0 10px; }
+}
 .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--ink); min-width: 0; }
 .brand__mark { width: 34px; height: 34px; flex: none; filter: drop-shadow(0 4px 12px rgba(212,166,79,.35)); }
 .brand__name { font-family: var(--font-display); font-size: 27px; letter-spacing: .01em; line-height: 1; }
@@ -311,15 +335,8 @@ svg { display: block; }
 @media (max-width: 420px) { .kv dd { font-size: 13px; } .metal__foot { gap: 8px; } }
 
 /* ==========================================================================
-   FX strip + rates table
+   Rates table
    ========================================================================== */
-.fx { display: flex; gap: 8px; flex-wrap: wrap; }
-.fx__item {
-  display: flex; align-items: baseline; gap: 8px; padding: 8px 14px; border-radius: 12px;
-  background: var(--surface-2); border: 1px solid var(--line); font-variant-numeric: tabular-nums;
-}
-.fx__pair { font-size: 11px; letter-spacing: .12em; color: var(--ink-3); font-weight: 600; }
-.fx__val { font-weight: 600; }
 
 .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 0 -4px; padding: 0 4px; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }

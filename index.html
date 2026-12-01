@@ -40,6 +40,7 @@
         <span class="brand__tag">Precious Metals Desk</span>
       </a>
 
+      <div class="fxbar" id="fxTop" role="group" aria-label="Exchange rates"></div>
       <div class="topbar__actions">
         <div class="seg" role="radiogroup" aria-label="Display currency" id="currencySeg">
           <button type="button" role="radio" data-cur="USD">USD</button>
@@ -80,20 +81,6 @@
       <article class="metal metal--silver reveal" id="cardSilver" aria-live="polite"></article>
     </section>
 
-    <!-- Rates matrix -->
-    <section class="panel reveal" aria-labelledby="ratesTitle">
-      <div class="panel__head">
-        <div>
-          <h2 id="ratesTitle" class="h2">Rate sheet</h2>
-          <p class="muted">Every purity and unit, side by side in all three currencies.</p>
-        </div>
-        <div class="fx" id="fxStrip"></div>
-      </div>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="Rate sheet table, scrollable">
-        <table class="rates" id="ratesTable"></table>
-      </div>
-    </section>
-
     <!-- Chart -->
     <section class="panel reveal" aria-labelledby="chartTitle">
       <div class="panel__head panel__head--wrap">
@@ -132,6 +119,19 @@
       </div>
       <div class="table-scroll" id="historyWrap" tabindex="0" role="region" aria-label="Price history table, scrollable" hidden>
         <table class="history" id="historyTable"></table>
+      </div>
+    </section>
+
+    <!-- Rates matrix -->
+    <section class="panel reveal" aria-labelledby="ratesTitle">
+      <div class="panel__head">
+        <div>
+          <h2 id="ratesTitle" class="h2">Rate sheet</h2>
+          <p class="muted" id="ratesSub">Every purity and unit in your selected currency.</p>
+        </div>
+      </div>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Rate sheet table, scrollable">
+        <table class="rates" id="ratesTable"></table>
       </div>
     </section>
 
