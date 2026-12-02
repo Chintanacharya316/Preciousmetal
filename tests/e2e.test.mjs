@@ -21,6 +21,7 @@ const FINE = { '24k': 0.999, '22k': 0.916, '18k': 0.75, '999': 0.999, '925': 0.9
 const gold = (r, p, c, g = 10) => (r.xau / OZ) * FINE[p] * g * FX[c](r);
 const silver = (r, p, c, g = 1000) => (r.xag / OZ) * FINE[p] * g * FX[c](r);
 const pct = (a, b) => (a / b - 1) * 100;
+const gold24 = (r, c) => (r.xau / OZ) * 10 * FX[c](r); // fineness 1, per 10 g
 /** "$1,132.21" / "C$1,617.56" / "₹1,04,494" / "−2.57%" → number */
 const n = (t) => parseFloat(String(t).replace(/−/g, '-').replace(/[^0-9.\-]/g, ''));
 const tol = (c) => (c === 'INR' ? 0.51 : 0.0051);
@@ -100,6 +101,97 @@ describe('Aurum UI', { skip: SKIP }, () => {
       return chart.compareDocumentPosition(rates) & Node.DOCUMENT_POSITION_FOLLOWING ? 'chart-first' : 'rates-first';
     });
     assert.equal(order, 'chart-first');
+    await ctx.close();
+  });
+
+  test('layout: insight above the rate sheet; rate sheet and holdings side by side (stacked on phones)', async () => {
+    for (const [vw, sideBySide] of [[1366, true], [390, false]]) {
+      const { ctx, page } = await open({ viewport: { width: vw, height: 900 } });
+      const box = (sel) => page.locator(sel).evaluate((e) => {
+        const b = e.closest('.panel').getBoundingClientRect();
+        return { x: b.x, y: b.y + window.scrollY };
+      });
+      const [chart, insight, rates, calc] = await Promise.all(['#chartTitle', '#insightTitle', '#ratesTitle', '#calcTitle'].map(box));
+      assert.ok(chart.y < insight.y, 'price history before market insight');
+      assert.ok(insight.y < rates.y, 'market insight before rate sheet');
+      if (sideBySide) assert.ok(Math.abs(rates.y - calc.y) < 2 && calc.x > rates.x, `side by side at ${vw}px`);
+      else assert.ok(calc.y > rates.y && Math.abs(calc.x - rates.x) < 2, `stacked at ${vw}px`);
+      await ctx.close();
+    }
+  });
+
+  test('"What moved" splits the move into metal vs currency, correctly', async () => {
+    const { ctx, page, errors } = await open();
+    const g = pct(L.xau, P.xau), s = pct(L.xag, P.xag);
+    assert.equal(await page.locator('#movers .movers__item').count(), 4);
+    // USD: the spot move itself
+    let goldItem = page.locator('#movers [data-key="gold"]');
+    near(n(await goldItem.locator('.delta').innerText()), g, 0.0051, 'USD gold change');
+    const spot = '$' + L.xau.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    assert.ok((await goldItem.locator('p').innerText()).includes(spot), `mentions spot ${spot}`);
+    // INR: metal move + rupee effect = total in INR
+    await page.click('#currencySeg [data-cur="INR"]');
+    goldItem = page.locator('#movers [data-key="gold"]');
+    const total = pct(gold24(L, 'INR'), gold24(P, 'INR')), f = pct(L.inr, P.inr);
+    near(n(await goldItem.locator('.delta').innerText()), total, 0.0051, 'INR gold change');
+    const text = await goldItem.locator('p').innerText();
+    assert.ok(text.includes(`rupee ${f >= 0 ? 'weakened' : 'strengthened'} ${Math.abs(f).toFixed(2)}%`), text);
+    assert.ok(text.includes(`${Math.abs(total).toFixed(2)}% in INR`), text);
+    // Silver vs gold
+    const sv = await page.locator('#movers [data-key="silver"] p').innerText();
+    assert.ok(sv.includes(`${Math.abs(s).toFixed(2)}%`) && sv.includes(s >= g ? 'outperforming' : 'underperforming'), sv);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  });
+
+  test('daily briefing renders safely; stale and missing states', async () => {
+    const brief = (date, extra = {}) => ({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      date,
+      headline: 'Gold edges higher as the dollar softens',
+      summary: 'Gold rose as a softer dollar and lower yields lifted demand for bullion ahead of US jobs data.',
+      drivers: [
+        { title: 'Weaker dollar', detail: 'The dollar index slipped, making bullion cheaper abroad.', impact: 'up' },
+        { title: 'Profit-taking', detail: 'Some investors locked in gains after a strong run.', impact: 'down' },
+      ],
+      outlook: 'US payrolls on Friday.',
+      sources: [
+        { title: 'Gold firms as dollar eases', url: 'https://www.reuters.com/markets/x', publisher: 'Reuters' },
+        { title: 'Evil', url: 'javascript:alert(1)' },
+      ],
+      ...extra,
+    }) });
+
+    // Today's briefing, with an HTML-injection attempt in the headline
+    let { ctx, page, errors } = await open({ overrides: { '/data/briefing.json': brief(L.d, { headline: '<img src=x onerror=alert(1)> Gold edges higher' }) } });
+    const b = page.locator('#briefing');
+    assert.equal(await b.isVisible(), true);
+    assert.equal(await page.locator('#briefing img').count(), 0, 'rendered as text, not HTML');
+    assert.ok((await b.locator('.briefing__headline').innerText()).startsWith('<img src=x'));
+    assert.equal(await b.locator('.briefing__drivers li').count(), 2);
+    assert.deepEqual(await b.locator('.briefing__drivers .delta').allInnerTexts(), ['Pushed gold up', 'Pushed gold down']);
+    const links = b.locator('.briefing__sources a');
+    assert.equal(await links.count(), 1, 'javascript: link dropped');
+    assert.equal(await links.first().getAttribute('href'), 'https://www.reuters.com/markets/x');
+    assert.match(await links.first().getAttribute('rel'), /noopener/);
+    assert.equal(await b.locator('.briefing__stale').count(), 0);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+
+    // Optional parts missing → nothing odd rendered (no stray "null")
+    ({ ctx, page } = await open({ overrides: { '/data/briefing.json': brief(L.d, { outlook: undefined, sources: [] }) } }));
+    assert.doesNotMatch(await page.locator('#briefing').innerText(), /\bnull\b|undefined/);
+    assert.equal(await page.locator('#briefing .briefing__sources').count(), 0);
+    await ctx.close();
+
+    // An older briefing is labelled as the latest available
+    ({ ctx, page } = await open({ overrides: { '/data/briefing.json': brief(P.d) } }));
+    assert.equal(await page.locator('#briefing .briefing__stale').count(), 1);
+    await ctx.close();
+
+    // No briefing: card hidden, "What moved" takes the full width
+    ({ ctx, page } = await open({ overrides: { '/data/briefing.json': { status: 404, body: '' } } }));
+    assert.equal(await page.locator('#briefing').isVisible(), false);
+    assert.ok(await page.locator('.insight-top').evaluate((e) => e.classList.contains('insight-top--single')));
     await ctx.close();
   });
 
@@ -283,7 +375,7 @@ describe('Aurum UI', { skip: SKIP }, () => {
     const bad = JSON.stringify({ cur: 'EUR', view: 'platinum', range: 12345, purity: { gold: '99k', silver: 'x' }, holdings: [{ metal: 'gold', purity: 'zz', qty: 'abc', unit: 'furlong' }] });
     const { ctx, page, errors } = await open({ storage: { 'aurum.state.v1': bad } });
     const body = await page.locator('body').innerText();
-    assert.doesNotMatch(body, /NaN|undefined|Infinity/);
+    assert.doesNotMatch(body, /NaN|undefined|Infinity|\bnull\b/);
     assert.equal(await page.locator('#metalTabs [aria-selected="true"]').count(), 1, 'one tab selected');
     assert.equal(await page.locator('#rangeChips [aria-checked="true"]').count(), 1, 'one range selected');
     assert.equal(await page.locator('#cardGold .purity [aria-pressed="true"]').count(), 1, 'gold purity selected');
@@ -319,7 +411,7 @@ describe('Aurum UI', { skip: SKIP }, () => {
         for (const r of [7, 0]) {
           await page.click(`#rangeChips [data-range="${r}"]`);
           const t = await page.locator('body').innerText() + await page.locator('#chartPlot').innerHTML();
-          assert.doesNotMatch(t, /NaN|undefined|Infinity/, `${c}/${v}/${r}`);
+          assert.doesNotMatch(t, /NaN|undefined|Infinity|\bnull\b/, `${c}/${v}/${r}`);
         }
       }
     }

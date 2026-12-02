@@ -122,25 +122,33 @@
       </div>
     </section>
 
-    <!-- Rates matrix -->
-    <section class="panel reveal" aria-labelledby="ratesTitle">
+    <!-- Market insight -->
+    <section class="panel reveal" aria-labelledby="insightTitle">
       <div class="panel__head">
         <div>
-          <h2 id="ratesTitle" class="h2">Rate sheet</h2>
-          <p class="muted" id="ratesSub">Every purity and unit in your selected currency.</p>
+          <h2 id="insightTitle" class="h2">Market insight</h2>
+          <p class="muted">Why prices moved, what drove them in your currency, and where today sits against the last twelve months.</p>
         </div>
       </div>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="Rate sheet table, scrollable">
-        <table class="rates" id="ratesTable"></table>
+      <div class="insight-top">
+        <article class="briefing" id="briefing" aria-labelledby="briefingTitle"></article>
+        <article class="movers" id="movers" aria-labelledby="moversTitle"></article>
       </div>
+      <div id="insights" class="insights"></div>
     </section>
 
-    <!-- Insights + Calculator -->
+    <!-- Rate sheet + Calculator -->
     <section class="split">
-      <div class="panel reveal" aria-labelledby="insightTitle">
-        <h2 id="insightTitle" class="h2">Market insight</h2>
-        <p class="muted">Where today sits against the last twelve months.</p>
-        <div id="insights" class="insights"></div>
+      <div class="panel reveal" aria-labelledby="ratesTitle">
+        <div class="panel__head">
+          <div>
+            <h2 id="ratesTitle" class="h2">Rate sheet</h2>
+            <p class="muted" id="ratesSub">Every purity and unit in your selected currency.</p>
+          </div>
+        </div>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Rate sheet table, scrollable">
+          <table class="rates" id="ratesTable"></table>
+        </div>
       </div>
 
       <div class="panel reveal" aria-labelledby="calcTitle">

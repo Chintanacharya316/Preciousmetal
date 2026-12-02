@@ -27,6 +27,28 @@ GitHub Actions (daily 10:47 UTC, retries 13:47 + 16:47 UTC)
 
 **Conversions:** `price per gram = (USD per troy oz ÷ 31.1034768) × fineness × FX`. Gold is shown per 10 g and silver per kg.
 
+## Daily market briefing ("why gold moved")
+
+The **Market insight** section has two parts:
+
+- **What moved** is always available and is computed on the page from the price data. It splits each day's move into the metal's own move and the exchange-rate effect, compares silver with gold, sizes the move against a normal day, and shows streaks and the 7-day, 30-day and 50-day trend.
+- **Daily briefing** is a short, sourced explanation of *why* prices moved: the dollar, interest rates and yields, central banks, geopolitics, demand. On each weekday with new prices, the daily workflow runs the [Claude Code GitHub Action](https://code.claude.com/docs/en/github-actions). It reads the day's exact figures from `.briefing/context.md`, searches the news, and writes `data/briefing.json`. `scripts/briefing.mjs validate` checks that file against a strict schema (lengths, `http(s)` links, the right date) and reverts anything invalid. Any other file Claude touches is discarded before the commit and deploy.
+
+**Cost:** the action signs in with your **Claude subscription** (Pro, Max, Team and similar) instead of an API key, so there's no API bill. Each run uses part of your plan's normal usage allowance. GitHub Actions minutes are free for public repositories.
+
+**Setup (one time):**
+
+1. On a computer with [Claude Code](https://code.claude.com) installed, run:
+
+   ```bash
+   claude setup-token
+   ```
+
+2. Copy the token it prints. In the repository, go to **Settings → Secrets and variables → Actions → New repository secret**, name the secret `CLAUDE_CODE_OAUTH_TOKEN`, and paste the token as its value.
+3. Go to **Actions → Daily prices & deploy → Run workflow**, tick **Write a fresh market briefing**, and run it.
+
+Without the secret, the briefing step is skipped and the page shows only **What moved**.
+
 ## Run locally
 
 ```bash
@@ -72,6 +94,8 @@ The daily workflow runs `npm test` before it commits or deploys, so bad price da
 | `assets/app.js` | Rendering, chart, calculator |
 | `data/prices.json` | Daily price history (written by the updater) |
 | `scripts/update-prices.mjs` | Daily fetcher, zero dependencies |
+| `scripts/briefing.mjs` | Plans and validates the daily Claude briefing |
+| `data/briefing.json` | Latest briefing (written by the workflow) |
 | `.github/workflows/daily-prices.yml` | Daily schedule, commit and Pages deploy |
 | `manifest.webmanifest`, `sw.js` | Install-to-home-screen and offline support |
 

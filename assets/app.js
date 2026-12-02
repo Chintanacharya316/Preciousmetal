@@ -639,6 +639,110 @@
       })),
       h('p', { text: `Exchange-rate moves change what gold earns at home: the gap between the USD and INR figures is the rupee’s own move against the dollar.` })));
     $('#insights').replaceChildren(...items);
+    renderMovers();
+    renderBriefing();
+  }
+
+  // ------------------------------------------------------------------
+  // "What moved" — computed from the price data, in the selected currency (always available)
+  // ------------------------------------------------------------------
+  const CUR_NOUN = { CAD: 'Canadian dollar', INR: 'rupee' };
+  const isWeekend = (d) => [0, 6].includes(dParse(d).getUTCDay());
+
+  function moversFacts(cur) {
+    const L = LAST, P = PREV;
+    const goldCur = (r) => headline(r, 'gold', cur, 1);
+    const g = pct(L.xau, P.xau), s = pct(L.xag, P.xag);
+    const total = pct(goldCur(L), goldCur(P));
+    const facts = [];
+
+    // 1. Metal vs currency
+    if (cur === 'USD') {
+      facts.push({ key: 'gold', label: 'Gold', chg: total, text: `Spot gold ${g >= 0 ? 'rose' : 'fell'} ${num(Math.abs(g), 2)}% to ${money(L.xau, 'USD')} per troy ounce.` });
+    } else {
+      const f = pct(CUR[cur].fx(L), CUR[cur].fx(P));      // + means the home currency weakened vs USD
+      const fxEffect = (1 + g / 100) * f;                   // percentage points it added to the home-currency move
+      facts.push({ key: 'gold', label: `Gold in ${cur}`, chg: total,
+        text: `Spot gold ${g >= 0 ? 'rose' : 'fell'} ${num(Math.abs(g), 2)}% in US-dollar terms. The ${CUR_NOUN[cur]} ${f >= 0 ? 'weakened' : 'strengthened'} ${num(Math.abs(f), 2)}% against the dollar, which ${fxEffect >= 0 ? 'added' : 'took off'} ${num(Math.abs(fxEffect), 2)} points — so gold ${total >= 0 ? 'rose' : 'fell'} ${num(Math.abs(total), 2)}% in ${cur}.` });
+    }
+
+    // 2. Silver vs gold
+    const r1 = ratio(L), r0 = ratio(P);
+    facts.push({ key: 'silver', label: 'Silver', chg: pct(headline(L, 'silver', cur, 1), headline(P, 'silver', cur, 1)),
+      text: `Silver ${s >= 0 ? 'rose' : 'fell'} ${num(Math.abs(s), 2)}% in dollar terms, ${s >= g ? 'outperforming' : 'underperforming'} gold by ${num(Math.abs(s - g), 2)} points; the gold/silver ratio ${r1 >= r0 ? 'rose' : 'fell'} to ${num(r1, 1)}.` });
+
+    // 3. Size of the move vs normal
+    const last31 = DATA.slice(-31);
+    const daily = last31.slice(1).map((r, i) => Math.abs(pct(r.xau, last31[i].xau)));
+    const avg = daily.reduce((a, b) => a + b, 0) / daily.length || 0;
+    const k = avg ? Math.abs(g) / avg : 0;
+    const size = k < 0.5 ? 'a quiet day' : k < 1.5 ? 'a normal-sized move' : k < 2.5 ? 'a larger-than-usual move' : 'an unusually large move';
+    facts.push({ key: 'size', label: 'Size of move', text: `${size[0].toUpperCase() + size.slice(1)}: ${num(k, 1)}× gold’s average daily swing over the last 30 days (${num(avg, 2)}%).` });
+
+    // 4. Streak, trend and 50-day average (selected currency)
+    const vals = DATA.map(goldCur);
+    const dirOf = (i) => Math.sign(vals[i] - vals[i - 1]);
+    let streak = 1; const d0 = dirOf(vals.length - 1);
+    for (let i = vals.length - 2; i > 0 && dirOf(i) === d0 && d0 !== 0; i--) streak++;
+    const ch7 = pct(vals.at(-1), vals.at(-8)), ch30 = pct(vals.at(-1), vals.at(-31));
+    const ma50 = vals.slice(-50).reduce((a, b) => a + b, 0) / Math.min(50, vals.length);
+    const vsMa = pct(vals.at(-1), ma50);
+    facts.push({ key: 'trend', label: 'Trend', chg: ch30,
+      text: `${streak >= 2 ? `Gold has ${d0 > 0 ? 'risen' : 'fallen'} ${streak} days in a row. ` : ''}Over 7 days it is ${ch7 >= 0 ? 'up' : 'down'} ${num(Math.abs(ch7), 1)}% and over 30 days ${ch30 >= 0 ? 'up' : 'down'} ${num(Math.abs(ch30), 1)}%, trading ${num(Math.abs(vsMa), 1)}% ${vsMa >= 0 ? 'above' : 'below'} its 50-day average of ${money(ma50 * 0.999, cur)} per 10 g (24K).` });
+
+    return { facts, weekend: isWeekend(L.d) };
+  }
+
+  function renderMovers() {
+    const { facts, weekend } = moversFacts(state.cur);
+    $('#movers').replaceChildren(...[
+      h('div', { class: 'insight__head' },
+        h('h3', { class: 'insight__title', id: 'moversTitle', text: `What moved · ${fmtDate(LAST.d, { weekday: 'short', day: 'numeric', month: 'short' })}` }),
+        h('span', { class: 'muted small', text: `vs ${fmtDate(PREV.d, { day: 'numeric', month: 'short' })} · ${state.cur}` })),
+      weekend ? h('p', { class: 'movers__note', text: 'Weekend: major spot markets are mostly closed, so small moves reflect thin trading.' }) : null,
+      h('ul', { class: 'movers__list' }, facts.map((f) => h('li', { class: 'movers__item', 'data-key': f.key },
+        h('div', { class: 'movers__label' }, h('span', { text: f.label }), f.chg != null ? deltaChip(f.chg) : null),
+        h('p', { text: f.text })))),
+      h('p', { class: 'movers__foot muted small', text: 'Calculated from the daily spot and exchange-rate data shown on this page.' }),
+    ].filter(Boolean));
+  }
+
+  // ------------------------------------------------------------------
+  // Daily briefing — "why it moved", researched and written by Claude in the daily job
+  // ------------------------------------------------------------------
+  let BRIEF = null;
+  const IMPACT = { up: { text: 'Pushed gold up', cls: 'up' }, down: { text: 'Pushed gold down', cls: 'down' }, mixed: { text: 'Mixed effect', cls: 'flat' } };
+  const safeUrl = (u) => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; } };
+
+  function renderBriefing() {
+    const box = $('#briefing'), top = box.parentElement;
+    const b = BRIEF;
+    const ok = b && typeof b.headline === 'string' && typeof b.summary === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date || '');
+    box.hidden = !ok;
+    top.classList.toggle('insight-top--single', !ok);
+    if (!ok) { box.replaceChildren(); return; }
+    const current = b.date === LAST.d;
+    const sources = (Array.isArray(b.sources) ? b.sources : []).map((x) => ({ ...x, url: safeUrl(x && x.url) })).filter((x) => x.url).slice(0, 8);
+    box.replaceChildren(...[
+      h('div', { class: 'insight__head' },
+        h('h3', { class: 'insight__title', id: 'briefingTitle' },
+          h('span', { class: 'briefing__spark', 'aria-hidden': 'true', text: '✦' }),
+          `Daily briefing · ${fmtDate(b.date, { weekday: 'short', day: 'numeric', month: 'short' })}`),
+        current ? null : h('span', { class: 'briefing__stale', text: 'Latest available briefing' })),
+      h('p', { class: 'briefing__headline', text: b.headline }),
+      h('p', { class: 'briefing__summary', text: b.summary }),
+      Array.isArray(b.drivers) && b.drivers.length ? h('ul', { class: 'briefing__drivers' }, b.drivers.slice(0, 5).map((d) => {
+        const im = IMPACT[d && d.impact] || IMPACT.mixed;
+        return h('li', {},
+          h('div', { class: 'briefing__driver-head' }, h('strong', { text: String(d.title || '') }), h('span', { class: `delta delta--${im.cls}`, text: im.text })),
+          h('p', { text: String(d.detail || '') }));
+      })) : null,
+      typeof b.outlook === 'string' && b.outlook ? h('p', { class: 'briefing__outlook' }, h('strong', { text: 'What to watch: ' }), b.outlook) : null,
+      sources.length ? h('div', { class: 'briefing__sources' },
+        h('span', { class: 'muted small', text: 'Sources' }),
+        h('ol', {}, sources.map((x) => h('li', {}, h('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer nofollow', text: String(x.title || new URL(x.url).hostname) }), x.publisher ? h('span', { class: 'muted', text: ` · ${x.publisher}` }) : null)))) : null,
+      h('p', { class: 'briefing__foot muted small', text: 'Researched and written by Claude from the news sources listed. AI-generated — may contain mistakes. Not investment advice.' }),
+    ].filter(Boolean));
   }
   const shiftDate = (d, n) => { const t = dParse(d); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
 
@@ -772,6 +876,14 @@
     $('#sourceNote').textContent = `Prices derive from the international spot price (USD per troy ounce) and daily FX reference rates, refreshed every day (scheduled ${REFRESH_SLOTS_UTC[0]} UTC, with retries at ${REFRESH_SLOTS_UTC.slice(1).join(' and ')} UTC). ${meta?.points ? `${meta.points.toLocaleString()} daily records since ${fmtDate(DATA[0].d)}.` : ''} Last updated ${meta?.updatedAt ? new Date(meta.updatedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : fmtDate(LAST.d)}.`;
   }
 
+  async function getBriefing() {
+    if (window.AURUM_BRIEFING !== undefined) return window.AURUM_BRIEFING;
+    try {
+      const res = await fetch(`data/briefing.json?d=${new Date().toISOString().slice(0, 10)}`, { cache: 'no-cache' });
+      return res.ok ? await res.json() : null;
+    } catch { return null; }
+  }
+
   async function getData() {
     if (window.AURUM_DATA) return window.AURUM_DATA;
     const res = await fetch(`data/prices.json?d=${new Date().toISOString().slice(0, 10)}`, { cache: 'no-cache' });
@@ -786,6 +898,7 @@
       DATA = (json.series || []).filter((r) => r && r.d && r.xau > 0 && r.xag > 0 && r.cad > 0 && r.inr > 0);
       if (DATA.length < 2) throw new Error('not enough data');
       LAST = DATA.at(-1); PREV = DATA.at(-2);
+      BRIEF = await getBriefing();
       setAsOf(json.meta);
       renderMetalCard('gold');
       renderMetalCard('silver');
