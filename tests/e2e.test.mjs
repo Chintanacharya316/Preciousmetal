@@ -300,6 +300,65 @@ describe('Aurum UI', { skip: SKIP }, () => {
     await ctx.close();
   });
 
+  test('Compare plots actual prices: two stacked panels, shared dates', async () => {
+    const { ctx, page, errors } = await open();
+    await page.click('#rangeChips [data-range="30"]');
+    await page.click('#metalTabs [data-view="compare"]');
+    const slice = S.slice(-31);
+    assert.doesNotMatch(await page.locator('#chartSub').innerText(), /index|100/i);
+    assert.deepEqual(await page.locator('#chartPlot .band-label').allTextContents(), ['Gold 24K · per 10 g', 'Silver 999 · per kg']);
+    for (const c of ['USD', 'INR']) {
+      await page.click(`#currencySeg [data-cur="${c}"]`);
+      // end-of-line value tags show the real latest prices
+      const pills = await page.locator('#chartPlot .last-pill text').allTextContents();
+      assert.equal(pills.length, 2);
+      near(n(pills[0]), gold(L, '24k', c), 1, `${c} gold tag`);
+      near(n(pills[1]), silver(L, '999', c), 1, `${c} silver tag`);
+      // tooltip (keyboard) shows both real prices for the day
+      await page.locator('#chartPlot svg').focus();
+      await page.keyboard.press('End');
+      const vals = await page.locator('#tooltip .tooltip__val').allInnerTexts();
+      near(n(vals[0]), gold(L, '24k', c), tol(c), `${c} gold tooltip`);
+      near(n(vals[1]), silver(L, '999', c), tol(c), `${c} silver tooltip`);
+      await page.keyboard.press('Home');
+      near(n((await page.locator('#tooltip .tooltip__val').allInnerTexts())[0]), gold(slice[0], '24k', c), tol(c), `${c} first day`);
+      // stats: change in real prices, with from → to
+      const stats = await page.locator('#rangeStats .stat__value').allInnerTexts();
+      near(n(stats[0]), pct(gold(L, '24k', c), gold(slice[0], '24k', c)), 0.0051, `${c} gold change`);
+      assert.match(await page.locator('#rangeStats .stat__sub').first().innerText(), /→/);
+    }
+    // one crosshair spanning both panels
+    const [vline, plot] = await Promise.all([
+      page.locator('#chartPlot .crosshair').evaluate((e) => [+e.getAttribute('y1'), +e.getAttribute('y2')]),
+      page.locator('#chartPlot').evaluate((e) => e.clientHeight),
+    ]);
+    assert.ok(vline[0] < 40 && vline[1] > plot * 0.8, `crosshair spans both panels: ${vline}`);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  });
+
+  test('tooltips never show "null"; value tags are never clipped (phone, INR)', async () => {
+    const { ctx, page } = await open({ viewport: { width: 390, height: 844 } });
+    await page.click('#currencySeg [data-cur="INR"]');
+    for (const v of ['gold', 'silver', 'ratio', 'compare']) {
+      await page.click(`#metalTabs [data-view="${v}"]`);
+      const svg = page.locator('#chartPlot svg');
+      await svg.focus();
+      for (const key of ['Home', 'End']) {
+        await page.keyboard.press(key);
+        assert.doesNotMatch(await page.locator('#tooltip').innerText(), /\bnull\b|undefined|NaN/, `${v} ${key}`);
+      }
+      const fits = await page.locator('#chartPlot .last-pill').evaluateAll((gs) => gs.map((g) => {
+        const rect = g.querySelector('rect'), text = g.querySelector('text');
+        const svgBox = g.ownerSVGElement.getBoundingClientRect();
+        const r = rect.getBoundingClientRect(), t = text.getBoundingClientRect();
+        return { text: text.textContent, inside: t.right <= r.right + 0.5 && r.right <= svgBox.right + 0.5 };
+      }));
+      for (const f of fits) assert.ok(f.inside, `${v}: tag "${f.text}" clipped`);
+    }
+    await ctx.close();
+  });
+
   test('table view mirrors the selected range, newest first', async () => {
     const { ctx, page } = await open();
     await page.click('#rangeChips [data-range="30"]');

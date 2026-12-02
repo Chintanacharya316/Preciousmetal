@@ -352,17 +352,16 @@
         series: [{ name: 'Gold/Silver ratio', short: 'Ratio', color: 'var(--series-gold)', vals: rows.map(ratio) }],
         fmt: (v) => num(v, 2), axis: (v) => num(v, 0),
       };
-      case 'compare': {
-        const g0 = headline(rows[0], 'gold', cur, 1), s0 = headline(rows[0], 'silver', cur, 1);
+      case 'compare':
+        // Actual prices, one panel each (shared dates, own price scale) — never a dual-axis chart.
         return {
-          rows, indexed: true, sub: `Performance indexed to 100 at ${fmtDate(rows[0].d)} · in ${cur}`,
+          rows, stacked: true, sub: `Gold ${gP.label} per 10 g and silver ${sP.label} per kg · ${cur} · daily close`,
           series: [
-            { name: 'Gold', short: 'Au', color: METAL.gold.color, vals: rows.map((r) => (headline(r, 'gold', cur, 1) / g0) * 100) },
-            { name: 'Silver', short: 'Ag', color: METAL.silver.color, vals: rows.map((r) => (headline(r, 'silver', cur, 1) / s0) * 100) },
+            { name: `Gold ${gP.label} · per 10 g`, short: 'Au', color: METAL.gold.color, vals: rows.map((r) => headline(r, 'gold', cur, gf)) },
+            { name: `Silver ${sP.label} · per kg`, short: 'Ag', color: METAL.silver.color, vals: rows.map((r) => headline(r, 'silver', cur, sf)) },
           ],
-          fmt: (v) => num(v, 1), axis: (v) => num(v, 0),
+          fmt: (v) => money(v, cur), axis: (v) => money(v, cur, cur === 'INR' || v >= 1000 ? 0 : 2),
         };
-      }
       default: return {
         rows, sub: `Gold ${gP.label} · ${cur} per 10 grams · daily close`,
         series: [{ name: `Gold ${gP.label}`, short: 'Au', color: METAL.gold.color, vals: rows.map((r) => headline(r, 'gold', cur, gf)) }],
@@ -382,6 +381,7 @@
     legend.replaceChildren(...(model.series.length > 1 ? model.series.map((sr) => h('span', {}, h('i', { style: `background:${sr.color}` }), sr.name)) : []));
 
     renderRangeStats(model);
+    $('#chartPlot').classList.toggle('chart__plot--stacked', !!model.stacked);
     drawChart($('#chartPlot'), model, animate);
     if (!$('#historyWrap').hidden) renderHistoryTable();
   }
@@ -391,12 +391,13 @@
     const stat = (label, value, sub, cls) => h('div', { class: 'stat' }, h('div', { class: 'stat__label', text: label }), h('div', { class: `stat__value ${cls || ''}`, text: value }), h('div', { class: 'stat__sub', text: sub || ' ' }));
     const spanFmt = rows[0].d.slice(0, 4) !== rows.at(-1).d.slice(0, 4) ? { day: 'numeric', month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' };
     const span = `${fmtDate(rows[0].d, spanFmt)} – ${fmtDate(rows.at(-1).d, spanFmt)}`;
-    if (model.indexed) {
-      const [g, sv] = model.series.map((sr) => sr.vals.at(-1) - 100);
+    if (model.stacked) {
+      const [g, sv] = model.series.map((sr) => pct(sr.vals.at(-1), sr.vals[0]));
+      const from = (sr) => `${model.axis(sr.vals[0])} → ${model.axis(sr.vals.at(-1))}`;
       const r0 = ratio(rows[0]), r1 = ratio(rows.at(-1));
       box.replaceChildren(
-        stat('Gold return', signedPct(g), span, dir(g)),
-        stat('Silver return', signedPct(sv), span, dir(sv)),
+        stat('Gold change', signedPct(g), from(model.series[0]), dir(g)),
+        stat('Silver change', signedPct(sv), from(model.series[1]), dir(sv)),
         stat('Leader', g >= sv ? 'Gold' : 'Silver', `by ${num(Math.abs(g - sv), 2)} pts`),
         stat('Ratio shift', `${num(r0, 1)} → ${num(r1, 1)}`, signedPct(pct(r1, r0))));
       return;
@@ -419,33 +420,52 @@
     const W = host.clientWidth, H = host.clientHeight;
     if (!W || !H) return;
     const narrow = W < 520;
-    const M = { t: 16, r: narrow ? 62 : 82, b: 28, l: 2 };
-    const iw = W - M.l - M.r, ih = H - M.t - M.b;
+    const stacked = !!model.stacked;
+    const M = { t: stacked ? 26 : 16, r: narrow ? 62 : 82, b: 28, l: 2 };
+    const ih = H - M.t - M.b;
     const rows = model.rows, n = rows.length;
-    const all = model.series.flatMap((sr) => sr.vals);
-    let min = Math.min(...all), max = Math.max(...all);
-    const padV = (max - min) * 0.14 || max * 0.01 || 1;
-    min -= padV; max += padV;
-    const ticks = niceTicks(min, max, narrow ? 4 : 5);
+
+    // Bands: one shared panel normally; one panel per series when stacked (own price scale, shared dates).
+    const GAP = stacked ? 40 : 0;
+    const bandCount = stacked ? model.series.length : 1;
+    const bandH = (ih - GAP * (bandCount - 1)) / bandCount;
+    const bands = Array.from({ length: bandCount }, (_, b) => {
+      const all = (stacked ? [model.series[b]] : model.series).flatMap((sr) => sr.vals);
+      let min = Math.min(...all), max = Math.max(...all);
+      const padV = (max - min) * 0.14 || max * 0.01 || 1;
+      min -= padV; max += padV;
+      const top = M.t + b * (bandH + GAP), bottom = top + bandH;
+      return { top, bottom, min, max, y: (v) => top + (1 - (v - min) / (max - min)) * bandH, ticks: niceTicks(min, max, stacked ? (narrow ? 2 : 3) : (narrow ? 4 : 5)) };
+    });
+    const bandOf = (si) => bands[stacked ? si : 0];
+
+    // Right gutter wide enough for the longest axis label or value tag (e.g. "₹1,07,233" on a phone).
+    const pillFmt = state.view === 'ratio' ? model.fmt : model.axis;
+    const pillText = (sr) => (model.series.length > 1 && !stacked ? sr.short + ' ' : '') + pillFmt(sr.vals.at(-1));
+    const longest = Math.max(...model.series.map((sr) => pillText(sr).length), ...bands.flatMap((b) => b.ticks.map((tv) => model.axis(tv).length)));
+    M.r = Math.max(M.r, Math.ceil(longest * 6.9) + 24);
+    const iw = W - M.l - M.r;
     const x = (i) => M.l + (n === 1 ? iw / 2 : (i / (n - 1)) * iw);
-    const y = (v) => M.t + (1 - (v - min) / (max - min)) * ih;
 
     const svg = s('svg', { role: 'img', tabindex: 0, 'aria-label': `${model.sub}. ${model.series.map((sr) => `${sr.name}: ${model.fmt(sr.vals[0])} to ${model.fmt(sr.vals.at(-1))}`).join('; ')}. Use arrow keys to inspect days.` });
     const defs = s('defs');
     svg.append(defs);
 
-    // Grid + y-axis (right)
+    // Grid + y-axis (right), per band
     const grid = s('g', { class: 'grid' }), axis = s('g', { class: 'axis' });
-    ticks.forEach((tv) => {
-      const yy = Math.round(y(tv)) + 0.5;
-      if (yy < M.t - 2 || yy > M.t + ih + 2) return;
-      grid.append(s('line', { x1: M.l, x2: M.l + iw, y1: yy, y2: yy }));
-      const tx = s('text', { x: M.l + iw + 10, y: yy + 4 }); tx.textContent = model.axis(tv); axis.append(tx);
+    bands.forEach((band, b) => {
+      band.ticks.forEach((tv) => {
+        const yy = Math.round(band.y(tv)) + 0.5;
+        if (yy < band.top - 2 || yy > band.bottom + 2) return;
+        grid.append(s('line', { x1: M.l, x2: M.l + iw, y1: yy, y2: yy }));
+        const tx = s('text', { x: M.l + iw + 10, y: yy + 4 }); tx.textContent = model.axis(tv); axis.append(tx);
+      });
+      if (stacked) {
+        const label = s('text', { class: 'band-label', x: M.l, y: band.top - 10 });
+        label.textContent = model.series[b].name;
+        axis.append(label);
+      }
     });
-    if (model.indexed && 100 > min && 100 < max) {
-      const yy = Math.round(y(100)) + 0.5;
-      grid.append(s('line', { x1: M.l, x2: M.l + iw, y1: yy, y2: yy, style: 'stroke:var(--line-strong)' }));
-    }
     // X ticks
     const xt = narrow ? 3 : 5;
     for (let k = 0; k < xt; k++) {
@@ -460,23 +480,24 @@
     // Series
     const lines = [];
     model.series.forEach((sr, si) => {
-      const pts = sr.vals.map((v, i) => [x(i), y(v)]);
+      const band = bandOf(si);
+      const pts = sr.vals.map((v, i) => [x(i), band.y(v)]);
       const d = smoothPath(pts);
       const gid = `ag${si}`;
       const lg = s('linearGradient', { id: gid, x1: 0, y1: 0, x2: 0, y2: 1 });
-      lg.append(s('stop', { offset: 0, style: `stop-color:${sr.color};stop-opacity:${model.series.length > 1 ? 0.08 : 0.16}` }), s('stop', { offset: 1, style: `stop-color:${sr.color};stop-opacity:0` }));
+      lg.append(s('stop', { offset: 0, style: `stop-color:${sr.color};stop-opacity:${model.series.length > 1 && !stacked ? 0.08 : 0.16}` }), s('stop', { offset: 1, style: `stop-color:${sr.color};stop-opacity:0` }));
       defs.append(lg);
-      const area = s('path', { d: `${d} L${pts.at(-1)[0]},${M.t + ih} L${pts[0][0]},${M.t + ih} Z`, fill: `url(#${gid})` });
+      const area = s('path', { d: `${d} L${pts.at(-1)[0]},${band.bottom} L${pts[0][0]},${band.bottom} Z`, fill: `url(#${gid})` });
       const line = s('path', { d, fill: 'none', style: `stroke:${sr.color}`, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
       svg.append(area, line);
       lines.push({ line, area, pts });
     });
 
     // End markers + value pills (direct labels)
-    const pillFmt = model.indexed || state.view === 'ratio' ? model.fmt : model.axis;
-    const pills = model.series.map((sr, si) => ({ sr, si, y: lines[si].pts.at(-1)[1], text: (model.series.length > 1 ? sr.short + ' ' : '') + pillFmt(sr.vals.at(-1)) }));
+    // In stacked mode each panel is already labelled, so the pill shows just the value.
+    const pills = model.series.map((sr, si) => ({ sr, si, band: stacked ? si : 0, y: lines[si].pts.at(-1)[1], text: pillText(sr) }));
     pills.sort((a, b) => a.y - b.y);
-    for (let i = 1; i < pills.length; i++) if (pills[i].y - pills[i - 1].y < 22) pills[i].y = pills[i - 1].y + 22;
+    for (let i = 1; i < pills.length; i++) if (pills[i].band === pills[i - 1].band && pills[i].y - pills[i - 1].y < 22) pills[i].y = pills[i - 1].y + 22;
     pills.forEach((p) => {
       const [ex, ey] = lines[p.si].pts.at(-1);
       svg.append(s('circle', { cx: ex, cy: ey, r: 4.5, style: `fill:${p.sr.color};stroke:var(--surface)`, 'stroke-width': 2 }));
@@ -490,7 +511,7 @@
 
     // Hover layer
     const hover = s('g', { style: 'opacity:0;pointer-events:none' });
-    const vline = s('line', { class: 'crosshair', y1: M.t, y2: M.t + ih });
+    const vline = s('line', { class: 'crosshair', y1: bands[0].top, y2: bands.at(-1).bottom });
     hover.append(vline);
     const dots = model.series.map((sr) => { const c = s('circle', { r: 5, style: `fill:${sr.color};stroke:var(--surface)`, 'stroke-width': 2 }); hover.append(c); return c; });
     svg.append(hover);
@@ -508,12 +529,14 @@
       vline.setAttribute('x1', xx); vline.setAttribute('x2', xx);
       dots.forEach((c, si) => { c.setAttribute('cx', xx); c.setAttribute('cy', lines[si].pts[idx][1]); });
       hover.style.opacity = 1;
-      tip.replaceChildren(
+      tip.replaceChildren(...[
         h('div', { class: 'tooltip__date', text: fmtDate(rows[idx].d, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) }),
         ...model.series.map((sr) => h('div', { class: 'tooltip__row' },
           h('span', { class: 'tooltip__val', text: model.fmt(sr.vals[idx]) }),
-          h('span', { class: 'tooltip__name' }, h('i', { style: `background:${sr.color}` }), sr.name))),
-        idx > 0 && !model.indexed ? h('div', { class: 'tooltip__row', style: 'margin-top:8px' }, h('span', { class: 'tooltip__name', text: 'vs prior day' }), deltaChip(pct(model.series[0].vals[idx], model.series[0].vals[idx - 1]))) : null);
+          h('span', { class: 'tooltip__name' }, h('i', { style: `background:${sr.color}` }), sr.name),
+          stacked && idx > 0 ? deltaChip(pct(sr.vals[idx], sr.vals[idx - 1])) : null)),
+        idx > 0 && !stacked ? h('div', { class: 'tooltip__row', style: 'margin-top:8px' }, h('span', { class: 'tooltip__name', text: 'vs prior day' }), deltaChip(pct(model.series[0].vals[idx], model.series[0].vals[idx - 1]))) : null,
+      ].filter(Boolean));
       tip.hidden = false;
       const hostRect = host.getBoundingClientRect(), boxRect = chartBox.getBoundingClientRect();
       const tw = tip.offsetWidth;
