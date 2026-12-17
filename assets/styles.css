@@ -112,8 +112,14 @@ svg { display: block; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; border-radius: 8px; }
 
-.wrap { width: min(1180px, 100%); margin: 0 auto; padding: 0 16px; }
-@media (min-width: 720px) { .wrap { padding: 0 32px; } }
+.wrap {
+  width: min(1180px, 100%); margin: 0 auto;
+  /* At least 16px, more where a landscape notch / rounded corner needs it. */
+  padding: 0 max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
+}
+@media (min-width: 720px) {
+  .wrap { padding: 0 max(32px, env(safe-area-inset-right, 0px)) 0 max(32px, env(safe-area-inset-left, 0px)); }
+}
 
 .backdrop {
   position: fixed; inset: 0; z-index: -1; pointer-events: none;
@@ -144,6 +150,9 @@ svg { display: block; }
    ========================================================================== */
 .topbar {
   position: sticky; top: 0; z-index: 20;
+  /* With viewport-fit=cover (and the translucent iOS status bar) the page runs under the status bar /
+     Dynamic Island; keep the header's controls below it. */
+  padding-top: env(safe-area-inset-top, 0px);
   backdrop-filter: saturate(1.4) blur(18px); -webkit-backdrop-filter: saturate(1.4) blur(18px);
   background: color-mix(in srgb, var(--bg) 72%, transparent);
   border-bottom: 1px solid var(--line);

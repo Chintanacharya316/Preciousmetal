@@ -42,12 +42,14 @@ async function serve(ctx, overrides = {}) {
 }
 
 let browser;
-async function open({ overrides, viewport = { width: 1366, height: 900 }, scheme = 'dark', storage, now, timezoneId } = {}) {
+async function open({ overrides, viewport = { width: 1366, height: 900 }, scheme = 'dark', storage, now, timezoneId, safeArea } = {}) {
   const ctx = await browser.newContext({ viewport, colorScheme: scheme, reducedMotion: 'reduce', serviceWorkers: 'block', timezoneId });
   await serve(ctx, overrides);
   if (storage) await ctx.addInitScript((st) => { for (const [k, v] of Object.entries(st)) localStorage.setItem(k, v); }, storage);
   const page = await ctx.newPage();
   if (now) await page.clock.setFixedTime(new Date(now));
+  // Simulate a phone's status bar / notch (env(safe-area-inset-*)), e.g. an iPhone with a Dynamic Island.
+  if (safeArea) await (await ctx.newCDPSession(page)).send('Emulation.setSafeAreaInsetsOverride', { insets: safeArea });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   // Ignore the browser's own network logs (blocked web fonts, deliberately failed fetches in tests).
@@ -407,6 +409,31 @@ describe('Aurum UI', { skip: SKIP }, () => {
     await page.locator('#holdings .remove').first().click();
     assert.equal(n(await total()), 0);
     assert.match(await page.locator('.portfolio__row').innerText(), /Add a holding/);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  });
+
+  test('iPhone status bar never covers the header controls (safe-area insets)', async () => {
+    const { ctx, page, errors } = await open({ viewport: { width: 393, height: 852 }, scheme: 'light', safeArea: { top: 59, bottom: 34, left: 0, right: 0 } });
+    await page.mouse.wheel(0, 1200); // sticky header while scrolled — the case in the user's screenshot
+    await page.waitForTimeout(300);
+    for (const sel of ['.brand', '#currencySeg', '#themeBtn']) {
+      const top = await page.locator(sel).evaluate((e) => e.getBoundingClientRect().top);
+      assert.ok(top >= 59, `${sel} starts below the status bar (top ${top})`);
+    }
+    // The toggle is really tappable: the element at its centre is the toggle itself.
+    const hit = await page.locator('#currencySeg [data-cur="INR"]').evaluate((b) => {
+      const r = b.getBoundingClientRect();
+      return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b;
+    });
+    assert.ok(hit, 'INR button is not covered');
+    await page.click('#currencySeg [data-cur="INR"]');
+    assert.equal(await page.locator('#currencySeg [aria-checked="true"]').innerText(), 'INR');
+    // Landscape notch: content keeps clear of the side insets.
+    await page.setViewportSize({ width: 852, height: 393 });
+    await (await ctx.newCDPSession(page)).send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, bottom: 21, left: 59, right: 59 } });
+    const left = await page.locator('.brand').evaluate((e) => e.getBoundingClientRect().left);
+    assert.ok(left >= 59, `brand clears the landscape notch (left ${left})`);
     assert.deepEqual(errors, []);
     await ctx.close();
   });
