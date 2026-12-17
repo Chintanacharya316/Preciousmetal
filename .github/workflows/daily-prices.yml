@@ -19,20 +19,19 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
 concurrency:
   group: daily-prices
   cancel-in-progress: false
 
 jobs:
-  update-and-deploy:
+  # 1) Fetch prices, write the briefing, test, commit, and package the site.
+  update:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      contents: write   # commit data/prices.json and data/briefing.json
+      id-token: write   # used by the Claude Code action
     steps:
       - uses: actions/checkout@v4
 
@@ -120,9 +119,36 @@ jobs:
             git push
           fi
 
-      - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: .
+
+  # 2) Publish to GitHub Pages in its own job. Deploying in the same job a moment after the upload
+  #    sometimes failed with 'No artifacts named "github-pages" were found' (GitHub had not finished
+  #    registering the upload). A separate job, plus one retry after 30 s, avoids that race, and a
+  #    failed publish can be re-run on its own ("Re-run failed jobs") without refetching prices.
+  deploy:
+    needs: update
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy_retry.outputs.page_url || steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+
       - id: deploy
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+
+      - name: Wait before retrying the deploy
+        if: steps.deploy.outcome == 'failure'
+        run: |
+          echo "::warning title=Pages deploy retry::First deploy attempt failed; retrying in 30 seconds."
+          sleep 30
+
+      - id: deploy_retry
+        if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
