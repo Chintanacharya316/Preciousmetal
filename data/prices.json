@@ -1,4 +1,4 @@
-{"meta":{"name":"Aurum price history","source":"fawazahmed0/exchange-api (daily snapshot, mirrors: jsDelivr · Cloudflare Pages · npm)","units":{"xau":"USD per troy ounce","xag":"USD per troy ounce","cad":"CAD per USD","inr":"INR per USD"},"updatedAt":"2026-12-21T19:57:14.858Z","latest":"2026-12-21","points":425},"series":[{"d":"2025-10-21","xau":4347.37,"xag":51.6525,"cad":1.40385,"inr":87.9289},
+{"meta":{"name":"Aurum price history","source":"fawazahmed0/exchange-api (daily snapshot, mirrors: jsDelivr · Cloudflare Pages · npm)","units":{"xau":"USD per troy ounce","xag":"USD per troy ounce","cad":"CAD per USD","inr":"INR per USD"},"updatedAt":"2026-12-22T17:40:45.584Z","latest":"2026-12-22","points":426},"series":[{"d":"2025-10-21","xau":4347.37,"xag":51.6525,"cad":1.40385,"inr":87.9289},
 {"d":"2025-10-22","xau":4091.32,"xag":48.509,"cad":1.40092,"inr":87.8718},
 {"d":"2025-10-23","xau":4081.29,"xag":48.2858,"cad":1.39939,"inr":87.7945},
 {"d":"2025-10-24","xau":4123.02,"xag":48.5915,"cad":1.39922,"inr":87.8197},
@@ -422,4 +422,5 @@
 {"d":"2026-12-18","xau":3671.64,"xag":42.7396,"cad":1.44223,"inr":92.3044},
 {"d":"2026-12-19","xau":3653.98,"xag":42.82,"cad":1.44281,"inr":92.435},
 {"d":"2026-12-20","xau":3653.98,"xag":42.6849,"cad":1.44268,"inr":92.361},
-{"d":"2026-12-21","xau":3659.44,"xag":43.153,"cad":1.44059,"inr":92.3465}]}
+{"d":"2026-12-21","xau":3659.44,"xag":43.153,"cad":1.44059,"inr":92.3465},
+{"d":"2026-12-22","xau":3605.86,"xag":41.8399,"cad":1.43628,"inr":92.5117}]}
